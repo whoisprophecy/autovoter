@@ -2,8 +2,11 @@ name: Top.gg AutoVoter
 
 on:
   schedule:
-    - cron: "0 */12 * * *"
+    - cron: "0 12 * * *" # Auto-updated after every run
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   vote:
@@ -29,6 +32,17 @@ jobs:
         env:
           TOPGG_COOKIES: ${{ secrets.TOPGG_COOKIES }}
         run: xvfb-run --auto-servernum python autovote.py
+
+      - name: Reschedule next run (+12h 10m)
+        run: |
+          NEXT_CRON=$(python -c "from datetime import datetime, timedelta, timezone; t = datetime.now(timezone.utc) + timedelta(hours=12, minutes=10); print(f'{t.minute} {t.hour} * * *')")
+          echo "Next scheduled cron (UTC): $NEXT_CRON"
+          sed -i "s/- cron: .*/- cron: \"$NEXT_CRON\" # Auto-updated after every run/" .github/workflows/autovote.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .github/workflows/autovote.yml
+          git commit -m "Reschedule next vote ($NEXT_CRON UTC)" || exit 0
+          git push
 
       - name: Upload debug screenshot
         if: always()
