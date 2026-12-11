@@ -3,7 +3,7 @@ import os
 import time
 from patchright.sync_api import sync_playwright
 
-BOT_ID = "432610292342587392"
+BOT_ID = "408785106942164992"
 VOTE_URL = f"https://top.gg/bot/{BOT_ID}/vote"
 
 
