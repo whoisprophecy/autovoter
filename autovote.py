@@ -3,7 +3,7 @@ import os
 import time
 from playwright.sync_api import sync_playwright
 
-BOT_ID = "1443421128025575538"  # Replace with your target bot ID
+BOT_ID = "432610292342587392"  # Replace with your target bot ID
 VOTE_URL = f"https://top.gg/bot/{BOT_ID}/vote"
 
 
