@@ -1,14 +1,13 @@
 import json
 import os
 import time
-from playwright.sync_api import sync_playwright
+from patchright.sync_api import sync_playwright
 
-BOT_ID = "432610292342587392"  # Replace with your target bot ID
+BOT_ID = "432610292342587392"
 VOTE_URL = f"https://top.gg/bot/{BOT_ID}/vote"
 
 
 def clean_cookies(raw_cookies):
-    """Normalize Cookie-Editor JSON to match Playwright's strict format."""
     same_site_map = {
         "strict": "Strict",
         "lax": "Lax",
@@ -42,28 +41,37 @@ def cast_vote():
     cookies = clean_cookies(json.loads(raw_json))
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=["--disable-blink-features=AutomationControlled"],
-        )
-        context = browser.new_context()
-        # Load cookies before navigating so the first request is authenticated
+        # Runs headed inside xvfb virtual display to avoid headless detection
+        browser = p.chromium.launch(headless=False)
+        context = browser.new_context(viewport={"width": 1280, "height": 720})
         context.add_cookies(cookies)
 
         page = context.new_page()
         print(f"Navigating to {VOTE_URL}...")
         page.goto(VOTE_URL, wait_until="domcontentloaded")
+        time.sleep(8)  # Let Cloudflare/JS checks finish
 
-        vote_button = page.locator("button:has-text('Vote')")
-        vote_button.wait_for(state="visible", timeout=30000)
+        print("Current URL:", page.url)
+        print("Page Title:", page.title())
 
-        while vote_button.is_disabled():
-            time.sleep(1)
+        try:
+            # Match any Vote button (case-insensitive)
+            vote_button = page.locator("button", has_text="Vote").first
+            vote_button.wait_for(state="visible", timeout=30000)
 
-        vote_button.click()
-        print("Vote submitted!")
-        time.sleep(5)
-        browser.close()
+            while vote_button.is_disabled():
+                print("Waiting for ad/cooldown timer...")
+                time.sleep(2)
+
+            vote_button.click()
+            print("Vote submitted!")
+            time.sleep(5)
+        except Exception as e:
+            page.screenshot(path="debug.png", full_page=True)
+            print("Saved debug.png")
+            raise e
+        finally:
+            browser.close()
 
 
 if __name__ == "__main__":
