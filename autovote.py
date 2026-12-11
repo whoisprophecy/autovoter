@@ -33,6 +33,31 @@ def clean_cookies(raw_cookies):
     return cleaned
 
 
+def handle_cloudflare(page):
+    """Attempt to click the Cloudflare Turnstile checkbox if present."""
+    for attempt in range(3):
+        if "Just a moment" not in page.title():
+            return True
+
+        print(f"Cloudflare detected (attempt {attempt + 1}/3). Trying to solve...")
+        time.sleep(5)
+
+        for frame in page.frames:
+            if "challenges.cloudflare.com" in frame.url:
+                try:
+                    box = frame.frame_element().bounding_box()
+                    if box:
+                        # Click near the left side of the widget where the checkbox sits
+                        page.mouse.click(box["x"] + 30, box["y"] + box["height"] / 2)
+                        print("Clicked Cloudflare checkbox.")
+                        time.sleep(8)
+                        break
+                except Exception as e:
+                    print(f"Checkbox click failed: {e}")
+
+    return "Just a moment" not in page.title()
+
+
 def cast_vote():
     raw_json = os.environ.get("TOPGG_COOKIES")
     if not raw_json:
@@ -41,7 +66,6 @@ def cast_vote():
     cookies = clean_cookies(json.loads(raw_json))
 
     with sync_playwright() as p:
-        # Runs headed inside xvfb virtual display to avoid headless detection
         browser = p.chromium.launch(headless=False)
         context = browser.new_context(viewport={"width": 1280, "height": 720})
         context.add_cookies(cookies)
@@ -49,13 +73,15 @@ def cast_vote():
         page = context.new_page()
         print(f"Navigating to {VOTE_URL}...")
         page.goto(VOTE_URL, wait_until="domcontentloaded")
-        time.sleep(8)  # Let Cloudflare/JS checks finish
+        time.sleep(6)
+
+        if "Just a moment" in page.title():
+            handle_cloudflare(page)
 
         print("Current URL:", page.url)
         print("Page Title:", page.title())
 
         try:
-            # Match any Vote button (case-insensitive)
             vote_button = page.locator("button", has_text="Vote").first
             vote_button.wait_for(state="visible", timeout=30000)
 
