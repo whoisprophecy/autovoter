@@ -1,5 +1,8 @@
 name: Top.gg AutoVoter
 
+on:
+  workflow_dispatch:
+
 jobs:
   vote:
     runs-on: ubuntu-latest
