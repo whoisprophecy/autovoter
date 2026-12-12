@@ -1,14 +1,64 @@
 import json
 import os
+import re
 import time
+import urllib.request
+from datetime import datetime, timezone
 from patchright.sync_api import sync_playwright
 
 # Add as many bot IDs as you want here
 BOT_IDS = [
-    "646937666251915264",  # Mudae
-    "1443421128025575538",  # OwO
-    # "123456789012345678",  # Add a 3rd bot ID here
+    "1443421128025575538",  # Shisui
+    "408785106942164992",  # OwO
 ]
+
+COOLDOWN_PATTERN = re.compile(
+    r"you can vote again|already voted|vote again in|you have already voted",
+    re.IGNORECASE,
+)
+
+
+def send_webhook(bot_id, status, details, color):
+    """Post a status embed to the Discord webhook."""
+    webhook_url = os.environ.get("DISCORD_WEBHOOK_URL")
+    if not webhook_url:
+        print("DISCORD_WEBHOOK_URL not set; skipping webhook log.")
+        return
+
+    payload = {
+        "embeds": [
+            {
+                "title": f"Top.gg AutoVoter — {status}",
+                "description": details,
+                "color": color,
+                "fields": [
+                    {"name": "Bot ID", "value": f"`{bot_id}`", "inline": True},
+                    {
+                        "name": "Vote Page",
+                        "value": f"[Link](https://top.gg/bot/{bot_id}/vote)",
+                        "inline": True,
+                    },
+                ],
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+        ]
+    }
+
+    req = urllib.request.Request(
+        webhook_url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "TopGG-AutoVoter/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if resp.status not in (200, 204):
+                print(f"Webhook returned status {resp.status}")
+    except Exception as e:
+        print(f"Failed to send webhook: {e}")
 
 
 def clean_cookies(raw_cookies):
@@ -61,38 +111,96 @@ def handle_cloudflare(page):
     return "Just a moment" not in page.title()
 
 
+def is_already_voted(page):
+    """Check visible page text for any Top.gg cooldown / already-voted notice."""
+    try:
+        body_text = page.inner_text("body")
+        return bool(COOLDOWN_PATTERN.search(body_text))
+    except Exception:
+        return False
+
+
 def vote_for_bot(page, bot_id):
     vote_url = f"https://top.gg/bot/{bot_id}/vote"
-    print(f"\n--- Voting for bot {bot_id} ---")
+    print(f"\n--- Checking bot {bot_id} ---")
     page.goto(vote_url, wait_until="domcontentloaded")
-    time.sleep(6)
+    time.sleep(8)
 
     if "Just a moment" in page.title():
         handle_cloudflare(page)
+        time.sleep(4)
 
     print("Current URL:", page.url)
     print("Page Title:", page.title())
 
+    # 1. Already voted / cooldown
+    if is_already_voted(page):
+        print(f"Bot {bot_id} is already voted (on 12-hour cooldown).")
+        send_webhook(
+            bot_id,
+            "On Cooldown",
+            "Already voted within the last 12 hours. Skipped cleanly.",
+            0xF1C40F,  # Yellow
+        )
+        return
+
     try:
-        # Skip cleanly if this bot is still on 12-hour cooldown
-        if page.locator("text=You can vote again in").is_visible(timeout=5000):
-            print(f"Bot {bot_id} is still on cooldown. Skipping.")
-            return
-
         vote_button = page.locator("button", has_text="Vote").first
-        vote_button.wait_for(state="visible", timeout=30000)
+        vote_button.wait_for(state="visible", timeout=20000)
 
-        while vote_button.is_disabled():
+        waited = 0
+        while vote_button.is_disabled() and waited < 30:
+            if is_already_voted(page):
+                print(f"Bot {bot_id} is already voted.")
+                send_webhook(
+                    bot_id,
+                    "On Cooldown",
+                    "Already voted within the last 12 hours. Skipped cleanly.",
+                    0xF1C40F,
+                )
+                return
             print("Waiting for ad/cooldown timer...")
             time.sleep(2)
+            waited += 2
+
+        if vote_button.is_disabled():
+            print(f"Vote button stayed disabled for {bot_id}.")
+            send_webhook(
+                bot_id,
+                "On Cooldown",
+                "Vote button remained disabled (likely on cooldown).",
+                0xF1C40F,
+            )
+            return
 
         vote_button.click()
         print(f"Vote submitted for {bot_id}!")
         time.sleep(5)
+        send_webhook(
+            bot_id,
+            "Vote Submitted",
+            f"Successfully clicked Vote on `{page.title()}`.",
+            0x2ECC71,  # Green
+        )
     except Exception as e:
+        if is_already_voted(page):
+            print(f"Bot {bot_id} is already voted.")
+            send_webhook(
+                bot_id,
+                "On Cooldown",
+                "Already voted within the last 12 hours. Skipped cleanly.",
+                0xF1C40F,
+            )
+            return
         screenshot_name = f"debug_{bot_id}.png"
         page.screenshot(path=screenshot_name, full_page=True)
         print(f"Failed for {bot_id}: {e} (saved {screenshot_name})")
+        send_webhook(
+            bot_id,
+            "Vote Failed",
+            f"Error: `{str(e)[:300]}`\nPage Title: `{page.title()}`",
+            0xE74C3C,  # Red
+        )
 
 
 def cast_all_votes():
@@ -111,7 +219,7 @@ def cast_all_votes():
         try:
             for bot_id in BOT_IDS:
                 vote_for_bot(page, bot_id)
-                time.sleep(3)  # Short pause between bots
+                time.sleep(3)
         finally:
             browser.close()
 
