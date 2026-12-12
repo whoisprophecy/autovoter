@@ -1,11 +1,5 @@
 name: Top.gg AutoVoter
 
-on:
-  schedule:
-    # Runs every 6 hours at :23 past the hour (off-peak minute)
-    - cron: "55 13 * * *"
-  workflow_dispatch:
-
 jobs:
   vote:
     runs-on: ubuntu-latest
